@@ -24,7 +24,11 @@
 - **Rollover** — daily reset of all Usage at 00:00 in the Group's timezone
 - **Target** — Member a command applies to
 - **Feedback** — bot's reply to an Admin command
-- **Handle** — cached `@username` → Member id mapping
+- **Handle** — `@username` → Member id mapping
+  - stored with the Member's Restrictions
+  - cached in memory and loaded on startup
+  - learned from messages
+  - refreshed when the Member's state is saved
 
 ## Scope
 
@@ -39,8 +43,8 @@
 - Each Kind is independent: none, Limit N per day, or fully restricted
 - `all` sets every Kind to fully restricted; `all off` clears every Kind; per-kind settings after `all` override it
 - Every accepted message consumes one `messages` count, whatever its Kind
-- Media consume per item; a poll counts as one item
-- A message with attachments (album) is one message: its items are counted together, and if it breaks any Restriction the whole message is deleted
+- Each media message counts as one item; a poll counts as one item
+- Every message in an album is handled on its own (1 photo = 1 message)
 - `text` applies to message text or caption; measured in chars including spaces and newlines
 - A message passes only if every applicable Restriction allows it; otherwise it is Rejected
 - A Rejected message consumes nothing at all
@@ -54,6 +58,7 @@
 - Restrictions survive Rollover
 - Rollover runs as a scheduled task, and on startup if one was missed while down
 - Telegram permissions are re-synced with the persistent Restrictions on Rollover
+- Assumes Admins are never restricted
 
 ## Telegram permissions
 
@@ -68,18 +73,21 @@
 
 - Backend chosen by `STORAGE`: `redis://...` → Redis, anything else → JSON file path
 - Same shape for both: key per Group + Member, small JSON value
-- Value holds only active Restrictions and Usage; unset Kinds are stripped
+- Value holds active Restrictions, Usage and the Member's last known Handle; unset Kinds are stripped
 - JSON file: one file for all Groups and Members, rewritten on change
 - On storage failure: log and let the message through — never Reject because of storage
 - Redis failures are retried before giving up; file failures are not retried
+- A Member without Restrictions is not stored
+  - so new Members are only known once the bot sees their message (or via mention/reply)
 
 ## Admin commands
 
 - Work only from Admins in a Group
+- Assumes Admins never restrict other Admins; command messages skip Restriction checks
 - Target: `@handle` (resolved via Handle; unknown → error Feedback, ask to reply instead), a mentioned user (`text_mention` entity), or reply to the Target's message (works for Members without handles)
 - Prefix `/restrict-`; value `off` or `disable` clears that Restriction, a positive number sets the Limit, no value = fully restricted
-- Feedback after every command: success or error, plus the Target's full Restriction list
-- All bot responses are silent (no notification) and never ping mentioned users
+- Feedback after every command that changes Restrictions: success or error, plus the Target's full Restriction list
+- All bot responses are silent (no notification); the Target's `@handle` may be mentioned
 - Commands documented in README.md
 
 Commands:

@@ -4,20 +4,18 @@ use jiff::ZonedDateTime;
 use jiff::tz::TimeZone;
 use tracing::{info, warn};
 
-use crate::bot::App;
+use crate::app::App;
 use crate::permissions::apply_permissions;
 
 pub async fn run_rollover(app: &App) {
     let mut reset = 0usize;
-    for (chat, user, mut state) in app.storage.all_members().await {
-        let today = app.config.today(chat);
-        if state.day.as_deref() == Some(today.as_str()) {
+    for (key, mut state) in app.storage.all_members().await {
+        let today = app.config.today(key.chat);
+        if !state.ensure_day(today) {
             continue;
         }
-        state.reset_usage();
-        state.day = Some(today.clone());
-        app.storage.save_member(chat, user, &state).await;
-        apply_permissions(app, chat, user, &state).await;
+        app.storage.save_member(key, &state).await;
+        apply_permissions(app, key, &state).await;
         reset = reset.saturating_add(1);
     }
     if reset > 0 {

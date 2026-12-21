@@ -1,10 +1,9 @@
 mod file;
 mod redis;
 
-use teloxide::types::{ChatId, UserId};
 use tracing::info;
 
-use crate::model::MemberState;
+use crate::model::{MemberKey, MemberState};
 pub use file::FileStorage;
 pub use redis::RedisStorage;
 
@@ -44,34 +43,20 @@ impl Storage {
         }
     }
 
-    pub async fn get_member(&self, group: ChatId, user: UserId) -> Option<MemberState> {
-        dispatch!(self, get_member(group, user))
+    pub async fn get_member(&self, key: MemberKey) -> Option<MemberState> {
+        dispatch!(self, get_member(key))
     }
 
     /// Saves the member state; an empty state (no restrictions) is removed.
-    pub async fn save_member(&self, group: ChatId, user: UserId, state: &MemberState) {
+    pub async fn save_member(&self, key: MemberKey, state: &MemberState) {
         if state.is_empty() {
-            dispatch!(self, remove_member(group, user));
+            dispatch!(self, remove_member(key));
         } else {
-            dispatch!(self, save_member(group, user, state));
+            dispatch!(self, save_member(key, state));
         }
     }
 
-    pub async fn all_members(&self) -> Vec<(ChatId, UserId, MemberState)> {
+    pub async fn all_members(&self) -> Vec<(MemberKey, MemberState)> {
         dispatch!(self, all_members())
-    }
-
-    pub async fn get_handle(&self, username: &str) -> Option<UserId> {
-        let username = username.to_ascii_lowercase();
-        dispatch!(self, get_handle(&username))
-    }
-
-    pub async fn all_handles(&self) -> Vec<(String, UserId)> {
-        dispatch!(self, all_handles())
-    }
-
-    pub async fn save_handle(&self, username: &str, user: UserId) {
-        let username = username.to_ascii_lowercase();
-        dispatch!(self, save_handle(&username, user))
     }
 }

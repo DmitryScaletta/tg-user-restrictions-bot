@@ -1,20 +1,18 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use teloxide::types::{ChatId, UserId};
 use tracing::warn;
 
 use super::StorageError;
-use crate::model::MemberState;
+use crate::model::{MemberKey, MemberState};
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct FileData {
     #[serde(default)]
     members: BTreeMap<String, BTreeMap<String, MemberState>>,
-    #[serde(default)]
-    handles: BTreeMap<String, u64>,
 }
 
 #[derive(Clone)]
@@ -27,10 +25,16 @@ impl FileStorage {
     pub(super) fn open(path: &str) -> Result<Self, StorageError> {
         let path = PathBuf::from(path);
         let data = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|err| StorageError::File(format!("cannot parse {}: {err}", path.display())))?,
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|err| {
+                StorageError::File(format!("cannot parse {}: {err}", path.display()))
+            })?,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => FileData::default(),
-            Err(err) => return Err(StorageError::File(format!("cannot read {}: {err}", path.display()))),
+            Err(err) => {
+                return Err(StorageError::File(format!(
+                    "cannot read {}: {err}",
+                    path.display()
+                )));
+            }
         };
         Ok(Self {
             path,
@@ -38,33 +42,38 @@ impl FileStorage {
         })
     }
 
-    pub(super) fn get_member(&self, group: ChatId, user: UserId) -> Option<MemberState> {
-        let data = self.data.lock().ok()?;
-        data.members
-            .get(&group.0.to_string())
-            .and_then(|members| members.get(&user.0.to_string()))
-            .cloned()
+    fn lock(&self) -> Option<MutexGuard<'_, FileData>> {
+        match self.data.lock() {
+            Ok(guard) => Some(guard),
+            Err(_err) => {
+                warn!("file storage lock poisoned");
+                None
+            }
+        }
     }
 
-    pub(super) fn save_member(&self, group: ChatId, user: UserId, state: &MemberState) {
-        let Ok(mut data) = self.data.lock() else {
-            warn!("file storage lock poisoned");
+    pub(super) fn get_member(&self, key: MemberKey) -> Option<MemberState> {
+        let data = self.lock()?;
+        member_entry(&data.members, key).cloned()
+    }
+
+    pub(super) fn save_member(&self, key: MemberKey, state: &MemberState) {
+        let Some(mut data) = self.lock() else {
             return;
         };
         data.members
-            .entry(group.0.to_string())
+            .entry(key.chat.0.to_string())
             .or_default()
-            .insert(user.0.to_string(), state.clone());
+            .insert(key.user.0.to_string(), state.clone());
         self.persist(&data);
     }
 
-    pub(super) fn remove_member(&self, group: ChatId, user: UserId) {
-        let Ok(mut data) = self.data.lock() else {
-            warn!("file storage lock poisoned");
+    pub(super) fn remove_member(&self, key: MemberKey) {
+        let Some(mut data) = self.lock() else {
             return;
         };
-        let changed = match data.members.get_mut(&group.0.to_string()) {
-            Some(members) => members.remove(&user.0.to_string()).is_some(),
+        let changed = match data.members.get_mut(&key.chat.0.to_string()) {
+            Some(members) => members.remove(&key.user.0.to_string()).is_some(),
             None => false,
         };
         if changed {
@@ -72,51 +81,27 @@ impl FileStorage {
         }
     }
 
-    pub(super) fn all_members(&self) -> Vec<(ChatId, UserId, MemberState)> {
-        let Ok(data) = self.data.lock() else {
-            warn!("file storage lock poisoned");
+    pub(super) fn all_members(&self) -> Vec<(MemberKey, MemberState)> {
+        let Some(data) = self.lock() else {
             return Vec::new();
         };
         let mut out = Vec::new();
         for (group, members) in &data.members {
-            let Ok(group_id) = group.parse::<i64>() else {
+            let Ok(chat) = group.parse::<i64>() else {
                 continue;
             };
             for (user, state) in members {
-                let Ok(user_id) = user.parse::<u64>() else {
+                let Ok(user) = user.parse::<u64>() else {
                     continue;
                 };
-                out.push((ChatId(group_id), UserId(user_id), state.clone()));
+                let key = MemberKey {
+                    chat: ChatId(chat),
+                    user: UserId(user),
+                };
+                out.push((key, state.clone()));
             }
         }
         out
-    }
-
-    pub(super) fn get_handle(&self, username: &str) -> Option<UserId> {
-        let data = self.data.lock().ok()?;
-        data.handles.get(username).map(|id| UserId(*id))
-    }
-
-    pub(super) fn all_handles(&self) -> Vec<(String, UserId)> {
-        let Ok(data) = self.data.lock() else {
-            return Vec::new();
-        };
-        data.handles
-            .iter()
-            .map(|(name, id)| (name.clone(), UserId(*id)))
-            .collect()
-    }
-
-    pub(super) fn save_handle(&self, username: &str, user: UserId) {
-        let Ok(mut data) = self.data.lock() else {
-            warn!("file storage lock poisoned");
-            return;
-        };
-        if data.handles.get(username) == Some(&user.0) {
-            return;
-        }
-        data.handles.insert(username.to_string(), user.0);
-        self.persist(&data);
     }
 
     fn persist(&self, data: &FileData) {
@@ -134,4 +119,13 @@ impl FileStorage {
             warn!(%err, path = %self.path.display(), "failed to write storage file");
         }
     }
+}
+
+fn member_entry(
+    members: &BTreeMap<String, BTreeMap<String, MemberState>>,
+    key: MemberKey,
+) -> Option<&MemberState> {
+    members
+        .get(&key.chat.0.to_string())
+        .and_then(|group| group.get(&key.user.0.to_string()))
 }

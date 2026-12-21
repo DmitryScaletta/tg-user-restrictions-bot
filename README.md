@@ -38,11 +38,11 @@ services:
 
 ## Commands
 
-Commands work from Admins in a Group and reply with the Target's full restriction list. Bot responses are sent silently and never ping mentioned users.
+Commands work from Admins in a Group. Commands that change restrictions reply with the Target's full restriction list. Bot responses are sent silently; the Target may be mentioned by `@handle`. Assumes Admins never restrict other Admins.
 
 Target a Member by:
 
-- **`@username`** — if the bot has seen the member before
+- **`@username`** — if the bot has seen the member's message
 - **mention** the member in the command — works for members without a username, when the mention is sent as an inline mention
 - **reply** to the member's message — works for members without a username (use this if the bot doesn't know the handle yet)
 
@@ -62,7 +62,7 @@ Value for these commands: no value = fully restricted, positive number = max per
 | `/restrict-stickers [target] [limit]` | Stickers |
 | `/restrict-gifs [target] [limit]` | Animations |
 | `/restrict-voice [target] [limit]` | Voice notes |
-| `/restrict-usage [target]` | Today's usage for kinds with a daily limit:<br>`messages: 3/10`<br>`photo: 2/5`<br>Full blocks and `text` are not shown |
+| `/restrict-usage [target]` | Today's usage for kinds with a daily limit:<br>`messages: 3/10`<br>`photo: 2/5`<br>Full blocks are not shown |
 | `/restrict [target]` | Batch: several restrictions in one message (see below) |
 
 Locations and contacts are not restricted.
@@ -85,10 +85,9 @@ photo 5
 
 ## Behaviour
 
-- **Messages** — every allowed message consumes one message count; media count per item; a poll counts as one item
-- **Albums** — an album is one message: its items count together, and if it breaks a restriction the whole album is deleted
+- **Messages** — every allowed message consumes one message count; each media message counts as one item (1 photo = 1 message); a poll counts as one item
 - **Rejection** — a message breaking any restriction is deleted and consumes nothing
 - **Edits** — re-checked; an edit breaking a restriction deletes the message, an edit within limits consumes only what it added
 - **No refill** — deleting messages or editing them down never returns usage
 - **Daily reset** — usage resets at 00:00 in the group's timezone; restrictions themselves persist
-- **Telegram permissions** — fully restricted kinds are also enforced through Telegram permissions (mute etc.) where Telegram supports it; lifted restrictions and the daily reset restore them
+- **Telegram permissions** — fully restricted kinds are also enforced through Telegram permissions (mute etc.) where Telegram supports it; lifted restrictions and the daily reset restore them. Assumes Admins are never restricted

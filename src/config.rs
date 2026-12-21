@@ -1,7 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use teloxide::types::ChatId;
+
+use crate::model::Handle;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -15,8 +18,7 @@ pub enum ConfigError {
 
 #[derive(Debug)]
 pub struct GroupConfig {
-    /// Lowercase admin usernames.
-    pub admins: HashSet<String>,
+    pub admins: HashSet<Handle>,
     pub timezone: TimeZone,
 }
 
@@ -43,27 +45,21 @@ impl Config {
         })
     }
 
-    pub fn handles_group(&self, group: ChatId) -> bool {
-        self.groups.contains_key(&group)
-    }
-
     pub fn is_admin(&self, group: ChatId, username: &str) -> bool {
+        let handle = Handle::new(username);
         self.groups
             .get(&group)
-            .is_some_and(|config| config.admins.contains(&username.to_ascii_lowercase()))
+            .is_some_and(|config| config.admins.contains(&handle))
     }
 
-    /// Today's date in the group's timezone, `YYYY-MM-DD`.
-    pub fn today(&self, group: ChatId) -> String {
+    /// Today's date in the group's timezone.
+    pub fn today(&self, group: ChatId) -> Date {
         let timezone = self
             .groups
             .get(&group)
             .map(|config| config.timezone.clone())
             .unwrap_or_else(TimeZone::system);
-        jiff::ZonedDateTime::now()
-            .with_time_zone(timezone)
-            .date()
-            .to_string()
+        jiff::ZonedDateTime::now().with_time_zone(timezone).date()
     }
 }
 
@@ -93,14 +89,15 @@ fn parse_groups(raw: &str) -> Result<HashMap<ChatId, GroupConfig>, ConfigError> 
         let Some(admins) = parts.next() else {
             return Err(ConfigError::BadGroups(entry.to_string()));
         };
-        let admins: HashSet<String> = admins
+        let admins: HashSet<Handle> = admins
             .split(',')
-            .map(|handle| handle.trim().trim_start_matches('@').to_ascii_lowercase())
-            .filter(|handle| !handle.is_empty())
+            .map(Handle::new)
+            .filter(|handle| !handle.as_str().is_empty())
             .collect();
         let timezone = match parts.next().map(str::trim).filter(|name| !name.is_empty()) {
-            Some(name) => TimeZone::get(name)
-                .map_err(|err| ConfigError::BadTimezone(err.to_string()))?,
+            Some(name) => {
+                TimeZone::get(name).map_err(|err| ConfigError::BadTimezone(err.to_string()))?
+            }
             None => TimeZone::system(),
         };
         if parts.next().is_some() {
@@ -127,26 +124,46 @@ mod tests {
             return;
         };
         assert_eq!(groups.len(), 3);
-        let Some(first) = groups.get(&ChatId(-1001)) else { return; };
-        assert!(first.admins.contains("alice"));
-        assert!(first.admins.contains("bob"));
+        let Some(first) = groups.get(&ChatId(-1001)) else {
+            return;
+        };
+        assert!(first.admins.contains(&Handle::new("alice")));
+        assert!(first.admins.contains(&Handle::new("bob")));
         assert_eq!(first.timezone.iana_name(), Some("Europe/Moscow"));
-        let Some(second) = groups.get(&ChatId(-1002)) else { return; };
-        assert!(second.admins.contains("carol"));
+        let Some(second) = groups.get(&ChatId(-1002)) else {
+            return;
+        };
+        assert!(second.admins.contains(&Handle::new("carol")));
         // empty timezone field = system timezone
-        let Some(third) = groups.get(&ChatId(-1003)) else { return; };
+        let Some(third) = groups.get(&ChatId(-1003)) else {
+            return;
+        };
         assert!(third.admins.is_empty());
         assert_eq!(third.timezone.iana_name(), Some("Asia/Tokyo"));
     }
 
     #[test]
     fn rejects_bad_groups() {
-        assert!(matches!(parse_groups("not-an-id;@a"), Err(ConfigError::BadGroups(_))));
-        assert!(matches!(parse_groups("-1001"), Err(ConfigError::BadGroups(_))));
-        assert!(matches!(parse_groups("-1001;@a;UTC;extra"), Err(ConfigError::BadGroups(_))));
-        assert!(matches!(parse_groups("-1001;@a;Not/AZone"), Err(ConfigError::BadTimezone(_))));
-        assert!(matches!(parse_groups("
- 
-"), Err(ConfigError::BadGroups(_))));
+        assert!(matches!(
+            parse_groups("not-an-id;@a"),
+            Err(ConfigError::BadGroups(_))
+        ));
+        assert!(matches!(
+            parse_groups("-1001"),
+            Err(ConfigError::BadGroups(_))
+        ));
+        assert!(matches!(
+            parse_groups("-1001;@a;UTC;extra"),
+            Err(ConfigError::BadGroups(_))
+        ));
+        assert!(matches!(
+            parse_groups("-1001;@a;Not/AZone"),
+            Err(ConfigError::BadTimezone(_))
+        ));
+        let blank = format!("{} \n{}", "\n", "");
+        assert!(matches!(
+            parse_groups(&blank),
+            Err(ConfigError::BadGroups(_))
+        ));
     }
 }

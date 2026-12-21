@@ -1,7 +1,9 @@
-mod albums;
+mod admin;
+mod app;
 mod bot;
 mod commands;
 mod config;
+mod handles;
 mod model;
 mod permissions;
 mod rollover;
@@ -15,8 +17,9 @@ use teloxide::types::UserId;
 use teloxide::{Bot, dptree};
 use tracing_subscriber::EnvFilter;
 
-use crate::bot::App;
+use crate::app::App;
 use crate::config::Config;
+use crate::model::Handle;
 use crate::storage::Storage;
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -32,7 +35,12 @@ async fn main() -> Result<(), BoxError> {
     let config = Config::from_env()?;
     let bot = Bot::new(&config.bot_token);
     let storage = Storage::connect(&config.storage).await?;
-    let handles: HashMap<String, UserId> = storage.all_handles().await.into_iter().collect();
+    let handles: HashMap<Handle, UserId> = storage
+        .all_members()
+        .await
+        .into_iter()
+        .filter_map(|(key, state)| state.handle.map(|handle| (handle, key.user)))
+        .collect();
     let app = App::new(bot, config, storage, handles);
 
     rollover::run_rollover(&app).await;

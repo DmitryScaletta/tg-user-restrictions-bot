@@ -1,6 +1,6 @@
 use strum::IntoEnumIterator;
 
-use crate::model::{Kind, MemberState, Restriction};
+use crate::model::{Handle, Kind, MemberState, Restriction};
 
 #[derive(Debug, Clone, Copy)]
 pub enum SetValue {
@@ -29,8 +29,8 @@ pub enum Action {
 
 #[derive(Debug)]
 pub struct Parsed {
-    /// `@handle` target, without `@`, lowercase. None = target comes from the replied message.
-    pub target: Option<String>,
+    /// `@handle` target. None = target comes from a mention or the replied message.
+    pub target: Option<Handle>,
     pub action: Action,
 }
 
@@ -141,9 +141,9 @@ fn parse_value(token: Option<&str>) -> Result<SetValue, String> {
     if is_clear(token) {
         return Ok(SetValue::Clear);
     }
-    let number: u32 = token
-        .parse()
-        .map_err(|_err| format!("invalid value: {token} (expected a positive number, off or disable)"))?;
+    let number: u32 = token.parse().map_err(|_err| {
+        format!("invalid value: {token} (expected a positive number, off or disable)")
+    })?;
     if number == 0 {
         return Err("invalid value: 0 (expected a positive number, off or disable)".to_string());
     }
@@ -167,7 +167,7 @@ fn is_clear(token: &str) -> bool {
     token.eq_ignore_ascii_case("off") || token.eq_ignore_ascii_case("disable")
 }
 
-fn target_only<'a>(args: &[&'a str]) -> Result<(Option<String>, Option<&'a str>), String> {
+fn target_only<'a>(args: &[&'a str]) -> Result<(Option<Handle>, Option<&'a str>), String> {
     let mut iter = args.iter().copied();
     let first = iter.next();
     let mut target = None;
@@ -175,10 +175,11 @@ fn target_only<'a>(args: &[&'a str]) -> Result<(Option<String>, Option<&'a str>)
     if let Some(token) = first
         && let Some(name) = token.strip_prefix('@')
     {
-        if name.is_empty() {
+        let handle = Handle::new(name);
+        if handle.as_str().is_empty() {
             return Err("empty target handle".to_string());
         }
-        target = Some(name.to_ascii_lowercase());
+        target = Some(handle);
         rest = iter.next();
     }
     if iter.next().is_some() {
@@ -209,52 +210,10 @@ pub fn apply(state: &mut MemberState, ops: &[Op]) {
     }
 }
 
-pub fn format_usage(state: &MemberState, label: &str, today: &str) -> String {
-    let usage_current = state.day.as_deref() == Some(today);
-    let mut lines: Vec<String> = Vec::new();
-    for (kind, restriction) in &state.restrictions {
-        let Restriction::Limit(max) = restriction else {
-            continue;
-        };
-        if *kind == Kind::Text {
-            continue;
-        }
-        let used = if usage_current {
-            state.usage.get(kind).copied().unwrap_or(0)
-        } else {
-            0
-        };
-        lines.push(format!("- {}: {used}/{max}", kind.name()));
-    }
-    if lines.is_empty() {
-        return format!("Usage today for {label}: none");
-    }
-    let mut out = format!("Usage today for {label}:");
-    for line in lines {
-        out.push('\n');
-        out.push_str(&line);
-    }
-    out
-}
-
-pub fn format_restrictions(state: &MemberState, label: &str) -> String {
-    if state.restrictions.is_empty() {
-        return format!("Restrictions for {label}: none");
-    }
-    let mut out = format!("Restrictions for {label}:");
-    for (kind, restriction) in &state.restrictions {
-        let description = match restriction {
-            Restriction::Full => "blocked".to_string(),
-            Restriction::Limit(max) if *kind == Kind::Text => format!("max {max} chars"),
-            Restriction::Limit(max) => format!("max {max} per day"),
-        };
-        out.push_str(&format!("\n- {}: {description}", kind.name()));
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
+    use jiff::civil::Date;
+
     use super::*;
 
     fn parsed(text: &str) -> Option<Parsed> {
@@ -272,6 +231,10 @@ mod tests {
         }
     }
 
+    fn day(text: &str) -> Option<Date> {
+        text.parse().ok()
+    }
+
     #[test]
     fn detects_commands() {
         assert!(is_restrict_command("/restrict-photo @bob 5"));
@@ -286,7 +249,7 @@ mod tests {
         let Some(p) = parsed("/restrict-photo @bob 5") else {
             return;
         };
-        assert_eq!(p.target.as_deref(), Some("bob"));
+        assert_eq!(p.target, Some(Handle::new("bob")));
         assert!(matches!(
             ops(&p),
             [Op::Set(Kind::Photo, SetValue::Limit(5))]
@@ -295,25 +258,38 @@ mod tests {
 
     #[test]
     fn value_forms() {
-        let Some(full) = parsed("/restrict-text") else { return; };
+        let Some(full) = parsed("/restrict-text") else {
+            return;
+        };
         assert!(matches!(ops(&full), [Op::Set(Kind::Text, SetValue::Full)]));
 
         assert!(error("/restrict-text 0"));
 
-        let Some(off) = parsed("/restrict-audio off") else { return; };
+        let Some(off) = parsed("/restrict-audio off") else {
+            return;
+        };
         assert!(matches!(ops(&off), [Op::Set(Kind::Audio, SetValue::Clear)]));
 
-        let Some(disable) = parsed("/restrict-photo disable") else { return; };
-        assert!(matches!(ops(&disable), [Op::Set(Kind::Photo, SetValue::Clear)]));
+        let Some(disable) = parsed("/restrict-photo disable") else {
+            return;
+        };
+        assert!(matches!(
+            ops(&disable),
+            [Op::Set(Kind::Photo, SetValue::Clear)]
+        ));
     }
 
     #[test]
     fn restrict_all_forms() {
-        let Some(block) = parsed("/restrict-all @bob") else { return; };
-        assert_eq!(block.target.as_deref(), Some("bob"));
+        let Some(block) = parsed("/restrict-all @bob") else {
+            return;
+        };
+        assert_eq!(block.target, Some(Handle::new("bob")));
         assert!(matches!(ops(&block), [Op::AllFull]));
 
-        let Some(clear) = parsed("/restrict-all off") else { return; };
+        let Some(clear) = parsed("/restrict-all off") else {
+            return;
+        };
         assert!(matches!(ops(&clear), [Op::AllClear]));
 
         assert!(error("/restrict-all 5"));
@@ -321,29 +297,47 @@ mod tests {
 
     #[test]
     fn batch_multiline() {
-        let Some(p) = parsed("/restrict @bob\nall\nmessages\nmessages 10\ntext 5\nphoto off\naudio disable") else {
+        let raw = "/restrict @bob\nall\nmessages\nmessages 10\ntext 5\nphoto off\naudio disable";
+        let Some(p) = parsed(raw) else {
             return;
         };
-        assert_eq!(p.target.as_deref(), Some("bob"));
+        assert_eq!(p.target, Some(Handle::new("bob")));
         assert_eq!(ops(&p).len(), 6);
         let mut state = MemberState::default();
         apply(&mut state, ops(&p));
-        assert_eq!(state.restrictions.get(&Kind::Messages), Some(&Restriction::Limit(10)));
-        assert_eq!(state.restrictions.get(&Kind::Text), Some(&Restriction::Limit(5)));
+        assert_eq!(
+            state.restrictions.get(&Kind::Messages),
+            Some(&Restriction::Limit(10))
+        );
+        assert_eq!(
+            state.restrictions.get(&Kind::Text),
+            Some(&Restriction::Limit(5))
+        );
         assert_eq!(state.restrictions.get(&Kind::Photo), None);
         assert_eq!(state.restrictions.get(&Kind::Audio), None);
-        assert_eq!(state.restrictions.get(&Kind::Video), Some(&Restriction::Full));
-        assert_eq!(state.restrictions.get(&Kind::Stickers), Some(&Restriction::Full));
+        assert_eq!(
+            state.restrictions.get(&Kind::Video),
+            Some(&Restriction::Full)
+        );
+        assert_eq!(
+            state.restrictions.get(&Kind::Stickers),
+            Some(&Restriction::Full)
+        );
     }
 
     #[test]
     fn batch_all_off_clears_everything() {
-        let Some(p) = parsed("/restrict\ntext 5\nall off\nphoto 2") else { return; };
+        let Some(p) = parsed("/restrict\ntext 5\nall off\nphoto 2") else {
+            return;
+        };
         let mut state = MemberState::default();
         apply(&mut state, &[Op::Set(Kind::Text, SetValue::Limit(5))]);
         apply(&mut state, ops(&p));
         assert_eq!(state.restrictions.get(&Kind::Text), None);
-        assert_eq!(state.restrictions.get(&Kind::Photo), Some(&Restriction::Limit(2)));
+        assert_eq!(
+            state.restrictions.get(&Kind::Photo),
+            Some(&Restriction::Limit(2))
+        );
     }
 
     #[test]
@@ -359,7 +353,10 @@ mod tests {
     #[test]
     fn feedback_lists_restrictions() {
         let mut state = MemberState::default();
-        assert_eq!(format_restrictions(&state, "@bob"), "Restrictions for @bob: none");
+        assert_eq!(
+            state.format_restrictions("@bob"),
+            "Restrictions for @bob: none"
+        );
         apply(
             &mut state,
             &[
@@ -368,7 +365,7 @@ mod tests {
                 Op::Set(Kind::Video, SetValue::Full),
             ],
         );
-        let text = format_restrictions(&state, "@bob");
+        let text = state.format_restrictions("@bob");
         assert!(text.contains("- photo: max 5 per day"));
         assert!(text.contains("- text: max 150 chars"));
         assert!(text.contains("- video: blocked"));
@@ -379,24 +376,35 @@ mod tests {
         let text = "/restrict-photo John Doe 5";
         let cleaned = strip_utf16_span(text, 16, 8);
         assert_eq!(cleaned, "/restrict-photo  5");
-        let Some(p) = parsed(&cleaned) else { return; };
+        let Some(p) = parsed(&cleaned) else {
+            return;
+        };
         assert_eq!(p.target, None);
-        assert!(matches!(ops(&p), [Op::Set(Kind::Photo, SetValue::Limit(5))]));
+        assert!(matches!(
+            ops(&p),
+            [Op::Set(Kind::Photo, SetValue::Limit(5))]
+        ));
 
         let batch = "/restrict John Doe\ntext 5";
         let cleaned = strip_utf16_span(batch, 10, 8);
-        let Some(p) = parsed(&cleaned) else { return; };
+        let Some(p) = parsed(&cleaned) else {
+            return;
+        };
         assert_eq!(p.target, None);
         assert!(matches!(ops(&p), [Op::Set(Kind::Text, SetValue::Limit(5))]));
     }
 
     #[test]
     fn parse_usage_command() {
-        let Some(p) = parsed("/restrict-usage @bob") else { return; };
-        assert_eq!(p.target.as_deref(), Some("bob"));
+        let Some(p) = parsed("/restrict-usage @bob") else {
+            return;
+        };
+        assert_eq!(p.target, Some(Handle::new("bob")));
         assert!(matches!(p.action, Action::Usage));
 
-        let Some(p) = parsed("/restrict-usage") else { return; };
+        let Some(p) = parsed("/restrict-usage") else {
+            return;
+        };
         assert_eq!(p.target, None);
         assert!(matches!(p.action, Action::Usage));
 
@@ -406,7 +414,13 @@ mod tests {
     #[test]
     fn usage_lists_limit_kinds_only() {
         let mut state = MemberState::default();
-        assert_eq!(format_usage(&state, "@bob", "2026-12-21"), "Usage today for @bob: none");
+        let Some(today) = day("2026-12-21") else {
+            return;
+        };
+        assert_eq!(
+            state.format_usage("@bob", today),
+            "Usage today for @bob: none"
+        );
         apply(
             &mut state,
             &[
@@ -416,16 +430,43 @@ mod tests {
                 Op::Set(Kind::Text, SetValue::Limit(100)),
             ],
         );
-        state.day = Some("2026-12-21".to_string());
+        state.day = Some(today);
         state.usage.insert(Kind::Messages, 3);
         state.usage.insert(Kind::Photo, 2);
-        let text = format_usage(&state, "@bob", "2026-12-21");
-        assert_eq!(text, "Usage today for @bob:\n- messages: 3/10\n- photo: 2/5");
-        // stale day reads as zero usage
+        let text = state.format_usage("@bob", today);
         assert_eq!(
-            format_usage(&state, "@bob", "2026-12-22"),
+            text,
+            "Usage today for @bob:\n- messages: 3/10\n- photo: 2/5"
+        );
+        // stale day reads as zero usage
+        let Some(tomorrow) = day("2026-12-22") else {
+            return;
+        };
+        assert_eq!(
+            state.format_usage("@bob", tomorrow),
             "Usage today for @bob:\n- messages: 0/10\n- photo: 0/5"
         );
+    }
+
+    #[test]
+    fn json_roundtrip_preserves_day_media_and_handle() {
+        let mut state = MemberState {
+            day: day("2026-12-21"),
+            handle: Some(Handle::new("@Bob")),
+            ..MemberState::default()
+        };
+        state.media_by_message.insert(5, Kind::Photo);
+        let json = serde_json::to_string(&state).unwrap_or_default();
+        assert!(json.contains("\"day\":\"2026-12-21\""));
+        assert!(json.contains("\"media_by_message\":{\"5\":\"photo\"}"));
+        assert!(json.contains("\"handle\":\"bob\""));
+        let back: Option<MemberState> = serde_json::from_str(&json).ok();
+        assert!(match back {
+            Some(state) => {
+                state.day == day("2026-12-21") && state.handle == Some(Handle::new("bob"))
+            }
+            None => false,
+        });
     }
 
     #[test]

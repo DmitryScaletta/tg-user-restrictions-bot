@@ -1,9 +1,10 @@
+use strum::IntoEnumIterator;
 use teloxide::prelude::*;
-use teloxide::types::{ChatId, ChatPermissions, UserId};
+use teloxide::types::ChatPermissions;
 use tracing::warn;
 
-use crate::bot::App;
-use crate::model::{Kind, MemberState, Restriction};
+use crate::app::App;
+use crate::model::{Kind, MemberKey, MemberState, Restriction};
 
 /// Fallback for a group's default Member permissions when Telegram does not report them.
 fn default_permissions() -> ChatPermissions {
@@ -21,57 +22,42 @@ fn default_permissions() -> ChatPermissions {
 
 /// The group's default permissions minus fully restricted kinds.
 pub fn allowed_permissions(state: &MemberState, defaults: ChatPermissions) -> ChatPermissions {
-    let restrictions = &state.restrictions;
-    let full = |kind: Kind| restrictions.get(&kind) == Some(&Restriction::Full);
+    let full = |kind: Kind| state.restrictions.get(&kind) == Some(&Restriction::Full);
 
     if full(Kind::Messages) {
         return ChatPermissions::empty();
     }
 
     let mut permissions = defaults;
-
-    if full(Kind::Photo) {
-        permissions.remove(ChatPermissions::SEND_PHOTOS);
+    for kind in Kind::iter() {
+        if full(kind)
+            && let Some(permission) = kind.telegram_permission()
+        {
+            permissions.remove(permission);
+        }
     }
-    if full(Kind::Video) {
-        permissions.remove(ChatPermissions::SEND_VIDEOS);
-    }
-    if full(Kind::Circles) {
-        permissions.remove(ChatPermissions::SEND_VIDEO_NOTES);
-    }
-    if full(Kind::Audio) {
-        permissions.remove(ChatPermissions::SEND_AUDIOS);
-    }
-    if full(Kind::Voice) {
-        permissions.remove(ChatPermissions::SEND_VOICE_NOTES);
-    }
-    if full(Kind::Files) {
-        permissions.remove(ChatPermissions::SEND_DOCUMENTS);
-    }
-    if full(Kind::Polls) {
-        permissions.remove(ChatPermissions::SEND_POLLS);
-    }
+    // Stickers and Gifs share one permission, off only when both are fully restricted.
     if full(Kind::Stickers) && full(Kind::Gifs) {
         permissions.remove(ChatPermissions::SEND_OTHER_MESSAGES);
     }
     permissions
 }
 
-pub async fn apply_permissions(app: &App, chat: ChatId, user: UserId, state: &MemberState) {
-    let defaults = match app.bot.get_chat(chat).await {
+pub async fn apply_permissions(app: &App, key: MemberKey, state: &MemberState) {
+    let defaults = match app.bot.get_chat(key.chat).await {
         Ok(info) => info.permissions().unwrap_or_else(default_permissions),
         Err(err) => {
-            warn!(%err, chat = chat.0, "failed to get chat permissions; using default permissions");
+            warn!(%err, chat = key.chat.0, "failed to get chat permissions; using defaults");
             default_permissions()
         }
     };
     let permissions = allowed_permissions(state, defaults);
     let request = app
         .bot
-        .restrict_chat_member(chat, user, permissions)
+        .restrict_chat_member(key.chat, key.user, permissions)
         .use_independent_chat_permissions(true);
     if let Err(err) = request.await {
-        warn!(%err, chat = chat.0, user = user.0, "failed to update telegram permissions");
+        warn!(%err, chat = key.chat.0, user = key.user.0, "failed to update telegram permissions");
     }
 }
 
@@ -115,7 +101,10 @@ mod tests {
     fn messages_full_clears_everything() {
         let state = state(&[Op::Set(Kind::Messages, SetValue::Full)]);
         let defaults = ChatPermissions::SEND_MESSAGES | ChatPermissions::INVITE_USERS;
-        assert_eq!(allowed_permissions(&state, defaults), ChatPermissions::empty());
+        assert_eq!(
+            allowed_permissions(&state, defaults),
+            ChatPermissions::empty()
+        );
     }
 
     #[test]
