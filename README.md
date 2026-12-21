@@ -17,6 +17,7 @@ Telegram bot that restricts what Members can send in Groups: daily limits per co
    | `BOT_TOKEN` | Bot token from BotFather |
    | `STORAGE` | `redis://host:port` for Redis, or a file path (e.g. `./data.json`) for a simple JSON file |
    | `TG_GROUPS` | Groups to handle: one per line, `id;@admin,@admin;timezone`. Timezone is an IANA name (e.g. `Europe/Moscow`) and optional, defaulting to the server's local timezone |
+   | `HTTPS_PROXY` | Optional proxy for Telegram API requests: `http://host:port` or `socks5://host:port` |
 
 ### docker-compose.yml
 
@@ -28,6 +29,7 @@ services:
     environment:
       BOT_TOKEN: <token>
       STORAGE: /data.json # for Redis: redis://host:6379
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
       TG_GROUPS: |
         -1001234567890;@alice,@bob;Europe/Moscow
     volumes:
