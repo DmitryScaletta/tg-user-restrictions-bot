@@ -117,7 +117,7 @@ async fn on_member_message(app: &App, msg: Message, is_edit: bool) {
                 );
             }
             app.storage.save_member(key, &state).await;
-            if !is_edit && just_used_up_limit(&state, &content) {
+            if day_changed || (!is_edit && just_used_up_limit(&state, &content)) {
                 apply_permissions(app, key, &state).await;
             }
         }
@@ -138,7 +138,7 @@ fn just_used_up_limit(state: &MemberState, content: &Content) -> bool {
     rules::consumed_kinds(content).any(|kind| state.allows_no_more(kind))
 }
 
-/// Deletes a rejected message; a changed day is saved even when the message is rejected.
+/// Deletes a rejected message; a changed day is saved and re-synced even when the message is rejected.
 async fn delete_rejected_message(
     app: &App,
     key: MemberKey,
@@ -148,6 +148,7 @@ async fn delete_rejected_message(
 ) {
     if day_changed && state.has_restrictions() {
         app.storage.save_member(key, state).await;
+        apply_permissions(app, key, state).await;
     }
     if let Err(err) = app.bot.delete_messages(key.chat, vec![id]).await {
         warn!(%err, "failed to delete message");
