@@ -1,11 +1,11 @@
 use teloxide::prelude::*;
 use teloxide::types::{MessageId, UpdateKind};
-use tracing::{info, warn};
+use tracing::{debug, info, trace, warn};
 
 use crate::admin;
 use crate::app::App;
 use crate::commands;
-use crate::model::{Handle, MemberKey, MemberState};
+use crate::model::{Handle, Kind, MemberKey, MemberState};
 use crate::rules::{self, Content};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -22,13 +22,16 @@ pub async fn handle_update(update: Update, app: App) -> Result<(), BoxError> {
 async fn on_message(app: &App, msg: Message, is_edit: bool) {
     let chat = msg.chat.id;
     if !app.config.groups.contains_key(&chat) {
+        trace!(chat = chat.0, "ignoring message from unlisted group");
         return;
     }
 
     if let Some(user) = msg.from.as_ref()
         && let Some(username) = user.username.as_deref()
     {
-        app.handles.remember(Handle::new(username), user.id).await;
+        let handle = Handle::new(username);
+        debug!(%handle, user = user.id.0, "remembered handle");
+        app.handles.remember(handle, user.id).await;
     }
 
     // Admin = an env-listed handle, or the Group's own anonymous identity.
@@ -49,6 +52,12 @@ async fn on_message(app: &App, msg: Message, is_edit: bool) {
     {
         if is_admin {
             admin::on_command(app, &msg, text).await;
+        } else {
+            debug!(
+                chat = chat.0,
+                user = msg.from.as_ref().map(|user| user.id.0),
+                "ignoring restriction command from non-admin"
+            );
         }
         return;
     }
@@ -85,6 +94,26 @@ async fn on_member_message(app: &App, msg: Message, is_edit: bool) {
     };
 
     if accepted {
+        if is_edit {
+            info!(
+                chat = key.chat.0,
+                user = key.user.0,
+                message = msg.id.0,
+                "accepted edit"
+            );
+        } else {
+            info!(
+                chat = key.chat.0,
+                user = key.user.0,
+                message = msg.id.0,
+                media = ?content.media,
+                messages_used = state.usage.get(&Kind::Messages).copied().unwrap_or(0),
+                media_used = content
+                    .media
+                    .and_then(|kind| state.usage.get(&kind).copied()),
+                "usage increased"
+            );
+        }
         if state.has_restrictions() {
             app.storage.save_member(key, &state).await;
         }

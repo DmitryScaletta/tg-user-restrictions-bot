@@ -1,7 +1,7 @@
 use strum::IntoEnumIterator;
 use teloxide::prelude::*;
 use teloxide::types::ChatPermissions;
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::app::App;
 use crate::model::{Kind, MemberKey, MemberState, Restriction};
@@ -55,8 +55,20 @@ pub async fn apply_permissions(app: &App, key: MemberKey, state: &MemberState) {
         .bot
         .restrict_chat_member(key.chat, key.user, permissions)
         .use_independent_chat_permissions(true);
-    if let Err(err) = request.await {
-        warn!(%err, chat = key.chat.0, user = key.user.0, "failed to update telegram permissions");
+    match request.await {
+        Ok(_) => info!(
+            chat = key.chat.0,
+            user = key.user.0,
+            "telegram permissions updated"
+        ),
+        Err(err) => {
+            warn!(
+                %err,
+                chat = key.chat.0,
+                user = key.user.0,
+                "failed to update telegram permissions"
+            );
+        }
     }
 }
 

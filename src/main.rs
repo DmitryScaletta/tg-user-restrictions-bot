@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use teloxide::dispatching::Dispatcher;
 use teloxide::types::UserId;
 use teloxide::{Bot, dptree};
+use tracing::info;
 use tracing_subscriber::EnvFilter;
 
 use crate::app::App;
@@ -34,14 +35,19 @@ async fn main() -> Result<(), BoxError> {
         .init();
 
     let config = Config::from_env()?;
+    info!(groups = config.groups.len(), "starting bot");
     let bot = Bot::new(&config.bot_token);
     let storage = Storage::connect(&config.storage).await?;
-    let handles: HashMap<Handle, UserId> = storage
-        .all_members()
-        .await
-        .into_iter()
-        .filter_map(|(key, state)| state.handle.map(|handle| (handle, key.user)))
+    let members = storage.all_members().await;
+    let handles: HashMap<Handle, UserId> = members
+        .iter()
+        .filter_map(|(key, state)| state.handle.clone().map(|handle| (handle, key.user)))
         .collect();
+    info!(
+        members = members.len(),
+        handles = handles.len(),
+        "loaded stored members"
+    );
     let app = App::new(bot, config, storage, handles);
 
     rollover::run_rollover(&app).await;

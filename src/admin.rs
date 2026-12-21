@@ -1,5 +1,6 @@
 use teloxide::prelude::*;
 use teloxide::types::{MessageEntityKind, User, UserId};
+use tracing::{debug, info};
 
 use crate::app::App;
 use crate::commands::{self, Action};
@@ -25,6 +26,7 @@ pub async fn on_command(app: &App, msg: &Message, text: &str) {
     let parsed = match commands::parse(&cleaned) {
         Ok(parsed) => parsed,
         Err(err) => {
+            debug!(chat = chat.0, %err, "command parse error");
             app.feedback(chat, msg.id, format!("Error: {err}")).await;
             return;
         }
@@ -33,6 +35,7 @@ pub async fn on_command(app: &App, msg: &Message, text: &str) {
     let target = match resolve_target(app, msg, &parsed.target, mention.as_ref()).await {
         Ok(target) => target,
         Err(message) => {
+            debug!(chat = chat.0, error = %message, "cannot resolve target");
             app.feedback(chat, msg.id, message).await;
             return;
         }
@@ -59,8 +62,18 @@ pub async fn on_command(app: &App, msg: &Message, text: &str) {
             for op in ops {
                 state.apply(*op);
             }
+            let changed = state.restrictions != before;
+            info!(
+                chat = chat.0,
+                admin = msg.from.as_ref().map(|user| user.id.0),
+                target = target.user.0,
+                target_label = %target.label,
+                ops = ?ops,
+                changed,
+                "admin restriction command"
+            );
             app.storage.save_member(key, &state).await;
-            if state.restrictions != before {
+            if changed {
                 apply_permissions(app, key, &state).await;
             }
             feedback::restrictions(&target.label, &state)
