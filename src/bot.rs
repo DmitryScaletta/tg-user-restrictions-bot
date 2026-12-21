@@ -9,6 +9,7 @@ use tracing::{info, warn};
 use crate::albums::{AlbumBuffer, on_album_item};
 use crate::commands::{self, Action};
 use crate::config::Config;
+use crate::model::MemberState;
 use crate::permissions::apply_permissions;
 use crate::rules;
 use crate::storage::Storage;
@@ -144,13 +145,25 @@ async fn on_member_message(app: &App, msg: Message, is_edit: bool) {
             app.storage.save_member(chat, user.id, &state).await;
         }
     } else {
-        if day_changed && !state.is_empty() {
-            app.storage.save_member(chat, user.id, &state).await;
-        }
         info!(chat = chat.0, user = user.id.0, message = msg.id.0, "rejecting message");
-        if let Err(err) = app.bot.delete_message(chat, msg.id).await {
-            warn!(%err, "failed to delete message");
-        }
+        delete_rejected_messages(app, chat, user.id, &state, day_changed, vec![msg.id]).await;
+    }
+}
+
+/// Deletes rejected messages; a changed day is saved even when the message is rejected.
+pub(crate) async fn delete_rejected_messages(
+    app: &App,
+    chat: ChatId,
+    user: UserId,
+    state: &MemberState,
+    day_changed: bool,
+    ids: Vec<MessageId>,
+) {
+    if day_changed && !state.is_empty() {
+        app.storage.save_member(chat, user, state).await;
+    }
+    if let Err(err) = app.bot.delete_messages(chat, ids).await {
+        warn!(%err, "failed to delete message");
     }
 }
 

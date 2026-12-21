@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 use teloxide::prelude::*;
 use teloxide::types::MessageId;
 use tokio::sync::Mutex;
-use tracing::{info, warn};
+use tracing::info;
 
-use crate::bot::App;
+use crate::bot::{App, delete_rejected_messages};
 use crate::rules;
 
 const ALBUM_DEBOUNCE: Duration = Duration::from_millis(1200);
@@ -97,13 +97,8 @@ async fn on_album(app: &App, messages: Vec<Message>) {
             app.storage.save_member(chat, user.id, &state).await;
         }
     } else {
-        if day_changed && !state.is_empty() {
-            app.storage.save_member(chat, user.id, &state).await;
-        }
         let ids: Vec<MessageId> = messages.iter().map(|msg| msg.id).collect();
         info!(chat = chat.0, user = user.id.0, items = ids.len(), "rejecting album");
-        if let Err(err) = app.bot.delete_messages(chat, ids).await {
-            warn!(%err, "failed to delete album");
-        }
+        delete_rejected_messages(app, chat, user.id, &state, day_changed, ids).await;
     }
 }

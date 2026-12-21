@@ -101,7 +101,7 @@ pub fn parse(text: &str) -> Result<Parsed, String> {
         }
         (target, Action::Apply(ops))
     } else if command == "/restrict-all" {
-        let (target, value_token) = target_and_value(&args)?;
+        let (target, value_token) = target_only(&args)?;
         (target, Action::Apply(vec![parse_all_value(value_token)?]))
     } else if command == "/restrict-usage" {
         let (target, extra) = target_only(&args)?;
@@ -111,7 +111,7 @@ pub fn parse(text: &str) -> Result<Parsed, String> {
         (target, Action::Usage)
     } else if let Some(kind_name) = command.strip_prefix("/restrict-") {
         let kind = parse_kind(kind_name)?;
-        let (target, value_token) = target_and_value(&args)?;
+        let (target, value_token) = target_only(&args)?;
         (
             target,
             Action::Apply(vec![Op::Set(kind, parse_value(value_token)?)]),
@@ -185,11 +185,6 @@ fn target_only<'a>(args: &[&'a str]) -> Result<(Option<String>, Option<&'a str>)
         return Err("too many arguments".to_string());
     }
     Ok((target, rest))
-}
-
-fn target_and_value<'a>(args: &[&'a str]) -> Result<(Option<String>, Option<&'a str>), String> {
-    let (target, value) = target_only(args)?;
-    Ok((target, value))
 }
 
 pub fn apply(state: &mut MemberState, ops: &[Op]) {

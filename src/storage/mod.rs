@@ -22,6 +22,15 @@ pub enum Storage {
     Redis(RedisStorage),
 }
 
+macro_rules! dispatch {
+    ($self:expr, $method:ident($($arg:expr),*)) => {
+        match $self {
+            Self::File(file) => file.$method($($arg),*),
+            Self::Redis(redis) => redis.$method($($arg),*).await,
+        }
+    };
+}
+
 impl Storage {
     pub async fn connect(spec: &str) -> Result<Self, StorageError> {
         if spec.starts_with("redis://") || spec.starts_with("rediss://") {
@@ -36,54 +45,33 @@ impl Storage {
     }
 
     pub async fn get_member(&self, group: ChatId, user: UserId) -> Option<MemberState> {
-        match self {
-            Self::File(file) => file.get_member(group, user),
-            Self::Redis(redis) => redis.get_member(group, user).await,
-        }
+        dispatch!(self, get_member(group, user))
     }
 
     /// Saves the member state; an empty state (no restrictions) is removed.
     pub async fn save_member(&self, group: ChatId, user: UserId, state: &MemberState) {
         if state.is_empty() {
-            match self {
-                Self::File(file) => file.remove_member(group, user),
-                Self::Redis(redis) => redis.remove_member(group, user).await,
-            }
+            dispatch!(self, remove_member(group, user));
         } else {
-            match self {
-                Self::File(file) => file.save_member(group, user, state),
-                Self::Redis(redis) => redis.save_member(group, user, state).await,
-            }
+            dispatch!(self, save_member(group, user, state));
         }
     }
 
     pub async fn all_members(&self) -> Vec<(ChatId, UserId, MemberState)> {
-        match self {
-            Self::File(file) => file.all_members(),
-            Self::Redis(redis) => redis.all_members().await,
-        }
+        dispatch!(self, all_members())
     }
 
     pub async fn get_handle(&self, username: &str) -> Option<UserId> {
         let username = username.to_ascii_lowercase();
-        match self {
-            Self::File(file) => file.get_handle(&username),
-            Self::Redis(redis) => redis.get_handle(&username).await,
-        }
+        dispatch!(self, get_handle(&username))
     }
 
     pub async fn all_handles(&self) -> Vec<(String, UserId)> {
-        match self {
-            Self::File(file) => file.all_handles(),
-            Self::Redis(redis) => redis.all_handles().await,
-        }
+        dispatch!(self, all_handles())
     }
 
     pub async fn save_handle(&self, username: &str, user: UserId) {
         let username = username.to_ascii_lowercase();
-        match self {
-            Self::File(file) => file.save_handle(&username, user),
-            Self::Redis(redis) => redis.save_handle(&username, user).await,
-        }
+        dispatch!(self, save_handle(&username, user))
     }
 }
