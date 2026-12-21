@@ -16,99 +16,76 @@ Telegram bot that restricts what Members can send in Groups: daily limits per co
    | --- | --- |
    | `BOT_TOKEN` | Bot token from BotFather |
    | `STORAGE` | `redis://host:port` for Redis, or a file path (e.g. `./data.json`) for a simple JSON file |
-   | `TIMEZONE` | IANA timezone for the daily reset, e.g. `Europe/Moscow`. Defaults to the server's local timezone |
-   | `TG_GROUPS` | Groups to handle and their Admins: `id=@admin,@admin;id=@admin` |
+   | `TG_GROUPS` | Groups to handle: one per line, `id;@admin,@admin;timezone`. Timezone is an IANA name (e.g. `Europe/Moscow`) and optional, defaulting to the server's local timezone |
 
-   Example:
+### docker-compose.yml
 
-   ```
-   TG_GROUPS="-1001234567890=@alice,@bob;-1009876543210=@carol"
-   ```
-
-   Only the listed Groups are handled. A Group's Admins are the handles listed for it **plus** Telegram group admins and the Group's own anonymous identity.
+```yaml
+services:
+  tg-user-restrictions-bot:
+    image: ghcr.io/dmitryscaletta/tg-user-restrictions-bot:latest
+    restart: unless-stopped
+    environment:
+      BOT_TOKEN: <token>
+      STORAGE: /data.json # for Redis: redis://host:6379
+      TG_GROUPS: |
+        -1001234567890;@alice,@bob;Europe/Moscow
+    volumes:
+      - ./data.json:/data.json
+```
 
 ## Commands
 
-Commands work from Admins in a Group and reply with the Target's full restriction list.
+Commands work from Admins in a Group and reply with the Target's full restriction list. Bot responses are sent silently and never ping mentioned users.
 
 Target a Member by:
 
 - **`@username`** — if the bot has seen the member before
 - **reply** to the member's message — works for members without a username (use this if the bot doesn't know the handle yet)
 
-### Single restriction
+Value for these commands: no value = fully restricted, positive number = max per day (`chars-limit` = max chars for `text`), `off`/`disable` = clear.
 
-```
-/restrict-<kind> [target] [value]
-```
+| Command | What it does |
+| --- | --- |
+| `/restrict-all [target] [off\|disable]` | Fully restrict every kind; `off` clears every restriction |
+| `/restrict-messages [target] [limit]` | Every message, whatever its kind |
+| `/restrict-text [target] [chars-limit]` | Message text and captions, length in characters |
+| `/restrict-photo [target] [limit]` | Photos |
+| `/restrict-video [target] [limit]` | Videos |
+| `/restrict-circles [target] [limit]` | Video notes |
+| `/restrict-audio [target] [limit]` | Audio files |
+| `/restrict-files [target] [limit]` | Documents |
+| `/restrict-polls [target] [limit]` | Polls |
+| `/restrict-stickers [target] [limit]` | Stickers |
+| `/restrict-gifs [target] [limit]` | Animations |
+| `/restrict-voice [target] [limit]` | Voice notes |
+| `/restrict-usage [target]` | Today's usage for kinds with a daily limit:<br>`messages: 3/10`<br>`photo: 2/5`<br>Full blocks and `text` are not shown |
+| `/restrict [target]` | Batch: several restrictions in one message (see below) |
 
-- **no value** — fully restricted (not allowed at all)
-- **number** — allowed at most N times per day (`0` = unlimited)
-- **`off` or `disable`** — remove the restriction
+Locations and contacts are not restricted.
 
-Example:
-
-```
-/restrict-photo @bob 5      # bob may send 5 photos per day
-/restrict-text @bob 150     # bob's text and captions max 150 chars
-/restrict-text @bob         # bob can't send text or captions at all
-/restrict-text @bob off     # remove bob's text restriction
-```
-
-Or reply to bob's message:
-
-```
-/restrict-photo 5
-```
-
-### Fully restrict everything
-
-```
-/restrict-all [target] [off|disable]
-```
-
-- `/restrict-all @bob` — bob can do nothing
-- `/restrict-all @bob off` — clear every restriction on bob
-
-### Batch (several restrictions in one message)
+### Batch
 
 First line `/restrict [target]`, then one kind per line:
 
 ```
 /restrict @bob
-messages 10
-text off
-photo 0
 all
+messages 10
+text 150
+photo 5
 ```
 
-- `all` takes no value (fully restricted); `all off` clears everything
-- Lines are applied in order; only the last state matters
-
-## Kinds
-
-| Kind | Covers |
-| --- | --- |
-| `messages` | every message, whatever its kind |
-| `text` | message text and captions, length in characters |
-| `photo` | photos |
-| `video` | videos |
-| `circles` | video notes |
-| `audio` | audio files |
-| `files` | documents |
-| `polls` | polls |
-| `stickers` | stickers |
-| `gifs` | animations |
-| `voice` | voice notes |
-| `all` | everything above |
-
-Locations and contacts are not restricted.
+- `all` sets every kind to fully restricted; following lines override individual kinds.
+- `all off` clears everything.
+- Lines are applied in order; only the last state matters.
 
 ## Behaviour
 
 - **Messages** — every allowed message consumes one message count; media count per item; a poll counts as one item
+- **Albums** — an album is one message: its items count together, and if it breaks a restriction the whole album is deleted
 - **Rejection** — a message breaking any restriction is deleted and consumes nothing
 - **Edits** — re-checked; an edit breaking a restriction deletes the message, an edit within limits consumes only what it added
 - **No refill** — deleting messages or editing them down never returns usage
-- **Daily reset** — usage resets at 00:00 in `TIMEZONE`; restrictions themselves persist
+- **Daily reset** — usage resets at 00:00 in the group's timezone; restrictions themselves persist
 - **Telegram permissions** — fully restricted kinds are also enforced through Telegram permissions (mute etc.) where Telegram supports it; lifted restrictions and the daily reset restore them
