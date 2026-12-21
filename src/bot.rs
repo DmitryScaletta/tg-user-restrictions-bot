@@ -94,27 +94,27 @@ async fn on_member_message(app: &App, msg: Message, is_edit: bool) {
     };
 
     if accepted {
-        if is_edit {
-            info!(
-                chat = key.chat.0,
-                user = key.user.0,
-                message = msg.id.0,
-                "accepted edit"
-            );
-        } else {
-            info!(
-                chat = key.chat.0,
-                user = key.user.0,
-                message = msg.id.0,
-                media = ?content.media,
-                messages_used = state.usage.get(&Kind::Messages).copied().unwrap_or(0),
-                media_used = content
-                    .media
-                    .and_then(|kind| state.usage.get(&kind).copied()),
-                "usage increased"
-            );
-        }
         if state.has_restrictions() {
+            if is_edit {
+                info!(
+                    chat = key.chat.0,
+                    user = key.user.0,
+                    message = msg.id.0,
+                    "accepted edit"
+                );
+            } else {
+                info!(
+                    chat = key.chat.0,
+                    user = key.user.0,
+                    message = msg.id.0,
+                    media = ?content.media,
+                    messages_used = state.usage.get(&Kind::Messages).copied().unwrap_or(0),
+                    media_used = content
+                        .media
+                        .and_then(|kind| state.usage.get(&kind).copied()),
+                    "usage increased"
+                );
+            }
             app.storage.save_member(key, &state).await;
         }
     } else {
