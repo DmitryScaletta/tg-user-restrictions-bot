@@ -12,7 +12,7 @@ pub enum ConfigError {
     Missing(&'static str),
     #[error("invalid TG_GROUPS: {0}")]
     BadGroups(String),
-    #[error("invalid TIMEZONE: {0}")]
+    #[error("invalid timezone in TG_GROUPS: {0}")]
     BadTimezone(String),
 }
 

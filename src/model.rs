@@ -3,7 +3,7 @@ use std::fmt;
 
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
-use strum::{EnumIter, EnumString, IntoStaticStr};
+use strum::{EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
 use teloxide::types::{ChatId, ChatPermissions, Message, UserId};
 
 /// Telegram handle, normalized: lowercase, without the leading `@`.
@@ -135,14 +135,23 @@ pub enum Restriction {
     Limit(u32),
 }
 
-impl Restriction {
-    fn describe(self, kind: Kind) -> String {
-        match self {
-            Self::Full => "blocked".to_string(),
-            Self::Limit(max) if kind == Kind::Text => format!("max {max} chars"),
-            Self::Limit(max) => format!("max {max} per day"),
-        }
-    }
+#[derive(Debug, Clone, Copy)]
+pub enum SetValue {
+    /// No value given: fully restricted.
+    Full,
+    /// `off` or `disable`: remove the restriction.
+    Clear,
+    /// A positive number: limit per day.
+    Limit(u32),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Op {
+    /// `all`: every Kind fully restricted.
+    AllFull,
+    /// `all off` / `all disable`: clear every Restriction.
+    AllClear,
+    Set(Kind, SetValue),
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -153,9 +162,6 @@ pub struct MemberState {
     /// Accepted counts today; unset kinds are absent.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub usage: BTreeMap<Kind, u32>,
-    /// Media kind consumed by a single message, for edit deltas.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub media_by_message: BTreeMap<i32, Kind>,
     /// Day the usage belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub day: Option<Date>,
@@ -165,14 +171,43 @@ pub struct MemberState {
 }
 
 impl MemberState {
-    /// Nothing worth keeping: no restrictions.
-    pub fn is_empty(&self) -> bool {
-        self.restrictions.is_empty()
+    /// Only restricted Members are stored.
+    pub fn has_restrictions(&self) -> bool {
+        !self.restrictions.is_empty()
+    }
+
+    /// Applies a parsed command operation to the Restrictions.
+    pub fn apply(&mut self, op: Op) {
+        match op {
+            Op::AllFull => {
+                for kind in Kind::iter() {
+                    self.restrictions.insert(kind, Restriction::Full);
+                }
+            }
+            Op::AllClear => self.restrictions.clear(),
+            Op::Set(kind, SetValue::Clear) => {
+                self.restrictions.remove(&kind);
+            }
+            Op::Set(kind, SetValue::Full) => {
+                self.restrictions.insert(kind, Restriction::Full);
+            }
+            Op::Set(kind, SetValue::Limit(max)) => {
+                self.restrictions.insert(kind, Restriction::Limit(max));
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn from_ops(ops: &[Op]) -> Self {
+        let mut state = Self::default();
+        for op in ops {
+            state.apply(*op);
+        }
+        state
     }
 
     pub fn reset_usage(&mut self) {
         self.usage.clear();
-        self.media_by_message.clear();
         self.day = None;
     }
 
@@ -214,44 +249,41 @@ impl MemberState {
             .and_modify(|used| *used = used.saturating_add(add))
             .or_insert(add);
     }
+}
 
-    pub fn format_usage(&self, label: &str, today: Date) -> String {
-        let usage_current = self.day == Some(today);
-        let mut lines: Vec<String> = Vec::new();
-        for (kind, restriction) in &self.restrictions {
-            let Restriction::Limit(max) = restriction else {
-                continue;
-            };
-            if *kind == Kind::Text {
-                continue;
-            }
-            let used = if usage_current {
-                self.usage.get(kind).copied().unwrap_or(0)
-            } else {
-                0
-            };
-            lines.push(format!("- {}: {used}/{max}", kind.name()));
-        }
-        if lines.is_empty() {
-            return format!("Usage today for {label}: none");
-        }
-        let mut out = format!("Usage today for {label}:");
-        for line in lines {
-            out.push('\n');
-            out.push_str(&line);
-        }
-        out
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn day(text: &str) -> Option<Date> {
+        text.parse().ok()
     }
 
-    pub fn format_restrictions(&self, label: &str) -> String {
-        if self.restrictions.is_empty() {
-            return format!("Restrictions for {label}: none");
-        }
-        let mut out = format!("Restrictions for {label}:");
-        for (kind, restriction) in &self.restrictions {
-            let description = restriction.describe(*kind);
-            out.push_str(&format!("\n- {}: {description}", kind.name()));
-        }
-        out
+    #[test]
+    fn json_roundtrip_preserves_day_and_handle() {
+        let state = MemberState {
+            day: day("2026-12-21"),
+            handle: Some(Handle::new("@Bob")),
+            ..MemberState::default()
+        };
+        let json = serde_json::to_string(&state).unwrap_or_default();
+        assert!(json.contains("\"day\":\"2026-12-21\""));
+        assert!(json.contains("\"handle\":\"bob\""));
+        let back: Option<MemberState> = serde_json::from_str(&json).ok();
+        assert!(match back {
+            Some(state) => {
+                state.day == day("2026-12-21") && state.handle == Some(Handle::new("bob"))
+            }
+            None => false,
+        });
+    }
+
+    #[test]
+    fn json_strips_unset_kinds() {
+        let state = MemberState::from_ops(&[Op::Set(Kind::Photo, SetValue::Limit(5))]);
+        let json = serde_json::to_string(&state).unwrap_or_default();
+        assert!(json.contains("\"photo\":{\"limit\":5}"));
+        assert!(!json.contains("text"));
+        assert!(!json.contains("messages"));
     }
 }

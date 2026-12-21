@@ -43,9 +43,10 @@ async fn on_message(app: &App, msg: Message, is_edit: bool) {
         .is_some_and(|username| app.config.is_admin(chat, username));
     let is_admin = from_group || from_listed_admin;
 
-    let text = rules::message_text(&msg);
-
-    if !is_edit && commands::is_restrict_command(text) {
+    if !is_edit
+        && let Some(text) = msg.text()
+        && commands::is_restrict_command(text)
+    {
         if is_admin {
             admin::on_command(app, &msg, text).await;
         }
@@ -78,13 +79,13 @@ async fn on_member_message(app: &App, msg: Message, is_edit: bool) {
 
     let content = Content::of(&msg);
     let accepted = if is_edit {
-        rules::try_accept_edit(&mut state, &content, msg.id.0)
+        rules::try_accept_edit(&state, &content)
     } else {
-        rules::try_accept_new(&mut state, &content, msg.id.0)
+        rules::try_accept_new(&mut state, &content)
     };
 
     if accepted {
-        if !state.is_empty() {
+        if state.has_restrictions() {
             app.storage.save_member(key, &state).await;
         }
     } else {
@@ -106,7 +107,7 @@ async fn delete_rejected_message(
     day_changed: bool,
     id: MessageId,
 ) {
-    if day_changed && !state.is_empty() {
+    if day_changed && state.has_restrictions() {
         app.storage.save_member(key, state).await;
     }
     if let Err(err) = app.bot.delete_messages(key.chat, vec![id]).await {

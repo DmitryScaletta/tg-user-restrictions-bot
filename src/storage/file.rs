@@ -3,10 +3,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
-use teloxide::types::{ChatId, UserId};
 use tracing::warn;
 
-use super::StorageError;
+use super::{StorageError, parse_member_ids};
 use crate::model::{MemberKey, MemberState};
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -87,16 +86,9 @@ impl FileStorage {
         };
         let mut out = Vec::new();
         for (group, members) in &data.members {
-            let Ok(chat) = group.parse::<i64>() else {
-                continue;
-            };
             for (user, state) in members {
-                let Ok(user) = user.parse::<u64>() else {
+                let Some(key) = parse_member_ids(group, user) else {
                     continue;
-                };
-                let key = MemberKey {
-                    chat: ChatId(chat),
-                    user: UserId(user),
                 };
                 out.push((key, state.clone()));
             }

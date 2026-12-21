@@ -1,10 +1,9 @@
 use std::time::Duration;
 
 use redis::AsyncCommands;
-use teloxide::types::{ChatId, UserId};
 use tracing::warn;
 
-use super::StorageError;
+use super::{StorageError, member_field, parse_member_ids};
 use crate::model::{MemberKey, MemberState};
 
 const REDIS_RETRIES: u32 = 3;
@@ -13,10 +12,6 @@ const REDIS_RETRY_BASE_DELAY: Duration = Duration::from_millis(500);
 #[derive(Clone)]
 pub struct RedisStorage {
     conn: redis::aio::ConnectionManager,
-}
-
-fn member_field(key: MemberKey) -> String {
-    format!("{}:{}", key.chat.0, key.user.0)
 }
 
 fn member_key(key: MemberKey) -> String {
@@ -118,15 +113,11 @@ impl RedisStorage {
         };
         let mut out = Vec::new();
         for member in members {
-            let Some((group, user)) = member.split_once(':') else {
+            let Some(key) = member
+                .split_once(':')
+                .and_then(|(group, user)| parse_member_ids(group, user))
+            else {
                 continue;
-            };
-            let (Ok(group_id), Ok(user_id)) = (group.parse::<i64>(), user.parse::<u64>()) else {
-                continue;
-            };
-            let key = MemberKey {
-                chat: ChatId(group_id),
-                user: UserId(user_id),
             };
             if let Some(state) = self.get_member(key).await {
                 out.push((key, state));

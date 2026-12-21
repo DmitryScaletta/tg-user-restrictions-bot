@@ -3,6 +3,7 @@ use teloxide::types::{MessageEntityKind, User, UserId};
 
 use crate::app::App;
 use crate::commands::{self, Action};
+use crate::feedback;
 use crate::model::{Handle, MemberKey};
 use crate::permissions::apply_permissions;
 
@@ -18,7 +19,7 @@ pub async fn on_command(app: &App, msg: &Message, text: &str) {
     let chat = msg.chat.id;
     let mention = text_mention(msg);
     let cleaned = match &mention {
-        Some((_, offset, length)) => commands::strip_utf16_span(text, *offset, *length),
+        Some(mention) => commands::strip_utf16_span(text, mention.offset, mention.length),
         None => text.to_string(),
     };
     let parsed = match commands::parse(&cleaned) {
@@ -29,7 +30,7 @@ pub async fn on_command(app: &App, msg: &Message, text: &str) {
         }
     };
 
-    let target = match resolve_target(app, msg, &parsed.target, mention).await {
+    let target = match resolve_target(app, msg, &parsed.target, mention.as_ref()).await {
         Ok(target) => target,
         Err(message) => {
             app.feedback(chat, msg.id, message).await;
@@ -47,23 +48,25 @@ pub async fn on_command(app: &App, msg: &Message, text: &str) {
     let today = app.config.today(chat);
     let mut state = app.storage.get_member(key).await.unwrap_or_default();
 
-    let feedback = match &parsed.action {
-        Action::Usage => state.format_usage(&target.label, today),
+    let reply = match &parsed.action {
+        Action::Usage => feedback::usage(&target.label, &state, today),
         Action::Apply(ops) => {
             state.ensure_day(today);
             if let Some(handle) = target.handle {
                 state.handle = Some(handle);
             }
             let before = state.restrictions.clone();
-            commands::apply(&mut state, ops);
+            for op in ops {
+                state.apply(*op);
+            }
             app.storage.save_member(key, &state).await;
             if state.restrictions != before {
                 apply_permissions(app, key, &state).await;
             }
-            state.format_restrictions(&target.label)
+            feedback::restrictions(&target.label, &state)
         }
     };
-    app.feedback(chat, msg.id, feedback).await;
+    app.feedback(chat, msg.id, reply).await;
 }
 
 /// Resolves the Target from a `@handle`, a mention or a reply.
@@ -71,7 +74,7 @@ async fn resolve_target(
     app: &App,
     msg: &Message,
     handle: &Option<Handle>,
-    mention: Option<(User, usize, usize)>,
+    mention: Option<&Mention>,
 ) -> Result<Target, String> {
     if let Some(handle) = handle {
         return match app.handles.resolve(handle).await {
@@ -86,8 +89,8 @@ async fn resolve_target(
             )),
         };
     }
-    if let Some((user, _, _)) = mention {
-        return Ok(target_from_user(&user));
+    if let Some(mention) = mention {
+        return Ok(target_from_user(&mention.user));
     }
     if let Some(reply) = msg.reply_to_message() {
         return match reply.from.as_ref() {
@@ -109,14 +112,22 @@ fn target_from_user(user: &User) -> Target {
     }
 }
 
-/// A `text_mention` entity in the command message: the mentioned user and its text span.
-fn text_mention(msg: &Message) -> Option<(User, usize, usize)> {
+/// A `text_mention` entity in the command message: the mentioned user and its UTF-16 span.
+struct Mention {
+    user: User,
+    offset: usize,
+    length: usize,
+}
+
+fn text_mention(msg: &Message) -> Option<Mention> {
     msg.entities()?
         .iter()
         .find_map(|entity| match &entity.kind {
-            MessageEntityKind::TextMention { user } => {
-                Some((user.clone(), entity.offset, entity.length))
-            }
+            MessageEntityKind::TextMention { user } => Some(Mention {
+                user: user.clone(),
+                offset: entity.offset,
+                length: entity.length,
+            }),
             _ => None,
         })
 }

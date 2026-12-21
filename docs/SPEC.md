@@ -49,8 +49,8 @@
 - A message passes only if every applicable Restriction allows it; otherwise it is Rejected
 - A Rejected message consumes nothing at all
 - Usage never decreases: edits and user-deleted messages do not refill it
-- Edits are re-checked: a text change checks the new length, added media is counted
-- An edit that breaks a Restriction Rejects the message and consumes nothing new; an edit within limits consumes only the delta
+- Edits are re-checked for text length only
+- An edit that breaks a Restriction Rejects the message; edits never consume Usage
 
 ## Rollover
 

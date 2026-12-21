@@ -87,7 +87,7 @@ photo 5
 
 - **Messages** — every allowed message consumes one message count; each media message counts as one item (1 photo = 1 message); a poll counts as one item
 - **Rejection** — a message breaking any restriction is deleted and consumes nothing
-- **Edits** — re-checked; an edit breaking a restriction deletes the message, an edit within limits consumes only what it added
+- **Edits** — re-checked for text length only; an edit breaking a restriction deletes the message; edits never consume usage
 - **No refill** — deleting messages or editing them down never returns usage
 - **Daily reset** — usage resets at 00:00 in the group's timezone; restrictions themselves persist
 - **Telegram permissions** — fully restricted kinds are also enforced through Telegram permissions (mute etc.) where Telegram supports it; lifted restrictions and the daily reset restore them. Assumes Admins are never restricted

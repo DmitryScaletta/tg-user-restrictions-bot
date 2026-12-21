@@ -1,6 +1,7 @@
 mod file;
 mod redis;
 
+use teloxide::types::{ChatId, UserId};
 use tracing::info;
 
 use crate::model::{MemberKey, MemberState};
@@ -49,14 +50,29 @@ impl Storage {
 
     /// Saves the member state; an empty state (no restrictions) is removed.
     pub async fn save_member(&self, key: MemberKey, state: &MemberState) {
-        if state.is_empty() {
-            dispatch!(self, remove_member(key));
-        } else {
+        if state.has_restrictions() {
             dispatch!(self, save_member(key, state));
+        } else {
+            dispatch!(self, remove_member(key));
         }
     }
 
     pub async fn all_members(&self) -> Vec<(MemberKey, MemberState)> {
         dispatch!(self, all_members())
     }
+}
+
+/// Field layout shared by both backends: `chat:user`.
+pub(super) fn member_field(key: MemberKey) -> String {
+    format!("{}:{}", key.chat.0, key.user.0)
+}
+
+/// Parses numeric chat and user ids into a `MemberKey`.
+pub(super) fn parse_member_ids(chat: &str, user: &str) -> Option<MemberKey> {
+    let chat = chat.parse::<i64>().ok()?;
+    let user = user.parse::<u64>().ok()?;
+    Some(MemberKey {
+        chat: ChatId(chat),
+        user: UserId(user),
+    })
 }

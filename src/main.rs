@@ -3,6 +3,7 @@ mod app;
 mod bot;
 mod commands;
 mod config;
+mod feedback;
 mod handles;
 mod model;
 mod permissions;

@@ -1,25 +1,6 @@
 use strum::IntoEnumIterator;
 
-use crate::model::{Handle, Kind, MemberState, Restriction};
-
-#[derive(Debug, Clone, Copy)]
-pub enum SetValue {
-    /// No value given: fully restricted.
-    Full,
-    /// `off` or `disable`: remove the restriction.
-    Clear,
-    /// A positive number: limit per day.
-    Limit(u32),
-}
-
-#[derive(Debug, Clone, Copy)]
-pub enum Op {
-    /// `all`: every Kind fully restricted.
-    AllFull,
-    /// `all off` / `all disable`: clear every Restriction.
-    AllClear,
-    Set(Kind, SetValue),
-}
+use crate::model::{Handle, Kind, Op, SetValue};
 
 #[derive(Debug)]
 pub enum Action {
@@ -188,33 +169,10 @@ fn target_only<'a>(args: &[&'a str]) -> Result<(Option<Handle>, Option<&'a str>)
     Ok((target, rest))
 }
 
-pub fn apply(state: &mut MemberState, ops: &[Op]) {
-    for op in ops {
-        match op {
-            Op::AllFull => {
-                for kind in Kind::iter() {
-                    state.restrictions.insert(kind, Restriction::Full);
-                }
-            }
-            Op::AllClear => state.restrictions.clear(),
-            Op::Set(kind, SetValue::Clear) => {
-                state.restrictions.remove(kind);
-            }
-            Op::Set(kind, SetValue::Full) => {
-                state.restrictions.insert(*kind, Restriction::Full);
-            }
-            Op::Set(kind, SetValue::Limit(max)) => {
-                state.restrictions.insert(*kind, Restriction::Limit(*max));
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use jiff::civil::Date;
-
     use super::*;
+    use crate::model::{MemberState, Restriction};
 
     fn parsed(text: &str) -> Option<Parsed> {
         parse(text).ok()
@@ -229,10 +187,6 @@ mod tests {
             Action::Apply(ops) => ops,
             Action::Usage => &[],
         }
-    }
-
-    fn day(text: &str) -> Option<Date> {
-        text.parse().ok()
     }
 
     #[test]
@@ -304,7 +258,9 @@ mod tests {
         assert_eq!(p.target, Some(Handle::new("bob")));
         assert_eq!(ops(&p).len(), 6);
         let mut state = MemberState::default();
-        apply(&mut state, ops(&p));
+        for op in ops(&p) {
+            state.apply(*op);
+        }
         assert_eq!(
             state.restrictions.get(&Kind::Messages),
             Some(&Restriction::Limit(10))
@@ -331,8 +287,10 @@ mod tests {
             return;
         };
         let mut state = MemberState::default();
-        apply(&mut state, &[Op::Set(Kind::Text, SetValue::Limit(5))]);
-        apply(&mut state, ops(&p));
+        state.apply(Op::Set(Kind::Text, SetValue::Limit(5)));
+        for op in ops(&p) {
+            state.apply(*op);
+        }
         assert_eq!(state.restrictions.get(&Kind::Text), None);
         assert_eq!(
             state.restrictions.get(&Kind::Photo),
@@ -348,27 +306,6 @@ mod tests {
         assert!(error("/restrict-text 5 extra"));
         assert!(error("/restrict all 5"));
         assert!(error("/other"));
-    }
-
-    #[test]
-    fn feedback_lists_restrictions() {
-        let mut state = MemberState::default();
-        assert_eq!(
-            state.format_restrictions("@bob"),
-            "Restrictions for @bob: none"
-        );
-        apply(
-            &mut state,
-            &[
-                Op::Set(Kind::Photo, SetValue::Limit(5)),
-                Op::Set(Kind::Text, SetValue::Limit(150)),
-                Op::Set(Kind::Video, SetValue::Full),
-            ],
-        );
-        let text = state.format_restrictions("@bob");
-        assert!(text.contains("- photo: max 5 per day"));
-        assert!(text.contains("- text: max 150 chars"));
-        assert!(text.contains("- video: blocked"));
     }
 
     #[test]
@@ -409,73 +346,5 @@ mod tests {
         assert!(matches!(p.action, Action::Usage));
 
         assert!(error("/restrict-usage @bob 5"));
-    }
-
-    #[test]
-    fn usage_lists_limit_kinds_only() {
-        let mut state = MemberState::default();
-        let Some(today) = day("2026-12-21") else {
-            return;
-        };
-        assert_eq!(
-            state.format_usage("@bob", today),
-            "Usage today for @bob: none"
-        );
-        apply(
-            &mut state,
-            &[
-                Op::Set(Kind::Messages, SetValue::Limit(10)),
-                Op::Set(Kind::Photo, SetValue::Limit(5)),
-                Op::Set(Kind::Video, SetValue::Full),
-                Op::Set(Kind::Text, SetValue::Limit(100)),
-            ],
-        );
-        state.day = Some(today);
-        state.usage.insert(Kind::Messages, 3);
-        state.usage.insert(Kind::Photo, 2);
-        let text = state.format_usage("@bob", today);
-        assert_eq!(
-            text,
-            "Usage today for @bob:\n- messages: 3/10\n- photo: 2/5"
-        );
-        // stale day reads as zero usage
-        let Some(tomorrow) = day("2026-12-22") else {
-            return;
-        };
-        assert_eq!(
-            state.format_usage("@bob", tomorrow),
-            "Usage today for @bob:\n- messages: 0/10\n- photo: 0/5"
-        );
-    }
-
-    #[test]
-    fn json_roundtrip_preserves_day_media_and_handle() {
-        let mut state = MemberState {
-            day: day("2026-12-21"),
-            handle: Some(Handle::new("@Bob")),
-            ..MemberState::default()
-        };
-        state.media_by_message.insert(5, Kind::Photo);
-        let json = serde_json::to_string(&state).unwrap_or_default();
-        assert!(json.contains("\"day\":\"2026-12-21\""));
-        assert!(json.contains("\"media_by_message\":{\"5\":\"photo\"}"));
-        assert!(json.contains("\"handle\":\"bob\""));
-        let back: Option<MemberState> = serde_json::from_str(&json).ok();
-        assert!(match back {
-            Some(state) => {
-                state.day == day("2026-12-21") && state.handle == Some(Handle::new("bob"))
-            }
-            None => false,
-        });
-    }
-
-    #[test]
-    fn json_strips_unset_kinds() {
-        let mut state = MemberState::default();
-        apply(&mut state, &[Op::Set(Kind::Photo, SetValue::Limit(5))]);
-        let json = serde_json::to_string(&state).unwrap_or_default();
-        assert!(json.contains("\"photo\":{\"limit\":5}"));
-        assert!(!json.contains("text"));
-        assert!(!json.contains("messages"));
     }
 }
