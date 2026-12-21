@@ -109,7 +109,7 @@ impl Kind {
         }
     }
 
-    /// Telegram permission this kind maps to when fully restricted.
+    /// Telegram permission this kind maps to when it allows no more.
     /// `None` for kinds Telegram does not distinguish:
     /// `Messages` blocks all sending, `Stickers`/`Gifs` share one permission.
     pub fn telegram_permission(self) -> Option<ChatPermissions> {
@@ -221,6 +221,16 @@ impl MemberState {
         true
     }
 
+    /// Whether no more of this Kind is allowed today:
+    /// fully restricted, or a Limit whose Usage is used up.
+    pub fn allows_no_more(&self, kind: Kind) -> bool {
+        match self.restrictions.get(&kind) {
+            None => false,
+            Some(Restriction::Full) => true,
+            Some(Restriction::Limit(max)) => self.usage.get(&kind).copied().unwrap_or(0) >= *max,
+        }
+    }
+
     pub fn check_text(&self, len: usize) -> bool {
         match self.restrictions.get(&Kind::Text) {
             None => true,
@@ -276,6 +286,23 @@ mod tests {
             }
             None => false,
         });
+    }
+
+    #[test]
+    fn allows_no_more_covers_full_and_used_up_limits() {
+        let mut state = MemberState::from_ops(&[
+            Op::Set(Kind::Photo, SetValue::Full),
+            Op::Set(Kind::Messages, SetValue::Limit(2)),
+        ]);
+        assert!(state.allows_no_more(Kind::Photo));
+        assert!(!state.allows_no_more(Kind::Video));
+        assert!(!state.allows_no_more(Kind::Messages));
+        state.add_usage(Kind::Messages, 1);
+        assert!(!state.allows_no_more(Kind::Messages));
+        state.add_usage(Kind::Messages, 1);
+        assert!(state.allows_no_more(Kind::Messages));
+        state.reset_usage();
+        assert!(!state.allows_no_more(Kind::Messages));
     }
 
     #[test]

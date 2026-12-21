@@ -6,6 +6,7 @@ use crate::admin;
 use crate::app::App;
 use crate::commands;
 use crate::model::{Handle, Kind, MemberKey, MemberState};
+use crate::permissions::apply_permissions;
 use crate::rules::{self, Content};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -30,7 +31,7 @@ async fn on_message(app: &App, msg: Message, is_edit: bool) {
         && let Some(username) = user.username.as_deref()
     {
         let handle = Handle::new(username);
-        debug!(%handle, user = user.id.0, "remembered handle");
+        trace!(%handle, user = user.id.0, "remembered handle");
         app.handles.remember(handle, user.id).await;
     }
 
@@ -116,6 +117,9 @@ async fn on_member_message(app: &App, msg: Message, is_edit: bool) {
                 );
             }
             app.storage.save_member(key, &state).await;
+            if !is_edit && just_used_up_limit(&state, &content) {
+                apply_permissions(app, key, &state).await;
+            }
         }
     } else {
         info!(
@@ -126,6 +130,12 @@ async fn on_member_message(app: &App, msg: Message, is_edit: bool) {
         );
         delete_rejected_message(app, key, &state, day_changed, msg.id).await;
     }
+}
+
+/// Whether this message used up a Limit, so Telegram permissions must be re-synced.
+/// Only called on accepted messages, so a counted Kind that allows no more just reached its Limit.
+fn just_used_up_limit(state: &MemberState, content: &Content) -> bool {
+    rules::consumed_kinds(content).any(|kind| state.allows_no_more(kind))
 }
 
 /// Deletes a rejected message; a changed day is saved even when the message is rejected.

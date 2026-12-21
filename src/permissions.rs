@@ -4,7 +4,7 @@ use teloxide::types::ChatPermissions;
 use tracing::{info, warn};
 
 use crate::app::App;
-use crate::model::{Kind, MemberKey, MemberState, Restriction};
+use crate::model::{Kind, MemberKey, MemberState};
 
 fn sending_permissions() -> ChatPermissions {
     ChatPermissions::SEND_MESSAGES
@@ -19,24 +19,25 @@ fn sending_permissions() -> ChatPermissions {
         | ChatPermissions::SEND_OTHER_MESSAGES
 }
 
-/// The group's default permissions minus fully restricted kinds.
+/// The group's default permissions minus kinds the Member allows no more of:
+/// fully restricted, or a Limit whose Usage is used up.
 pub fn allowed_permissions(state: &MemberState, defaults: ChatPermissions) -> ChatPermissions {
-    let full = |kind: Kind| state.restrictions.get(&kind) == Some(&Restriction::Full);
+    let no_more = |kind: Kind| state.allows_no_more(kind);
 
     let mut permissions = defaults;
-    if full(Kind::Messages) {
+    if no_more(Kind::Messages) {
         permissions.remove(sending_permissions());
         return permissions;
     }
     for kind in Kind::iter() {
-        if full(kind)
+        if no_more(kind)
             && let Some(permission) = kind.telegram_permission()
         {
             permissions.remove(permission);
         }
     }
-    // Stickers and Gifs share one permission, off only when both are fully restricted.
-    if full(Kind::Stickers) && full(Kind::Gifs) {
+    // Stickers and Gifs share one permission, off only when neither allows more.
+    if no_more(Kind::Stickers) && no_more(Kind::Gifs) {
         permissions.remove(ChatPermissions::SEND_OTHER_MESSAGES);
     }
     permissions
@@ -115,7 +116,37 @@ mod tests {
     }
 
     #[test]
-    fn stickers_and_gifs_off_only_when_both_are_full() {
+    fn reached_limit_removes_permission_like_full() {
+        let defaults = ChatPermissions::SEND_MESSAGES
+            | ChatPermissions::SEND_PHOTOS
+            | ChatPermissions::SEND_VIDEOS;
+        let mut state = MemberState::from_ops(&[Op::Set(Kind::Photo, SetValue::Limit(2))]);
+        assert_eq!(allowed_permissions(&state, defaults.clone()), defaults);
+        state.add_usage(Kind::Photo, 2);
+        let permissions = allowed_permissions(&state, defaults.clone());
+        assert!(permissions.can_send_messages());
+        assert!(permissions.can_send_videos());
+        assert!(!permissions.can_send_photos());
+        // rollover restores the permission
+        state.reset_usage();
+        assert_eq!(allowed_permissions(&state, defaults.clone()), defaults);
+    }
+
+    #[test]
+    fn reached_messages_limit_removes_sending_permissions() {
+        let mut state = MemberState::from_ops(&[Op::Set(Kind::Messages, SetValue::Limit(2))]);
+        state.add_usage(Kind::Messages, 2);
+        let defaults = ChatPermissions::SEND_MESSAGES
+            | ChatPermissions::SEND_PHOTOS
+            | ChatPermissions::INVITE_USERS;
+        let permissions = allowed_permissions(&state, defaults);
+        assert!(!permissions.can_send_messages());
+        assert!(!permissions.can_send_photos());
+        assert!(permissions.contains(ChatPermissions::INVITE_USERS));
+    }
+
+    #[test]
+    fn stickers_and_gifs_off_only_when_neither_allows_more() {
         let defaults = ChatPermissions::SEND_MESSAGES | ChatPermissions::SEND_OTHER_MESSAGES;
         let stickers = MemberState::from_ops(&[Op::Set(Kind::Stickers, SetValue::Full)]);
         assert!(allowed_permissions(&stickers, defaults.clone()).can_send_other_messages());

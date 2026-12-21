@@ -62,11 +62,13 @@
 
 ## Telegram permissions
 
-- Fully restricted Kinds are mirrored to Telegram permissions, where one maps:
+- A Kind allows no more when fully restricted, or when its Limit is reached (Usage used up)
+- Such Kinds are mirrored to Telegram permissions, where one maps:
   - `messages` → cannot send messages
   - `photo`, `video`, `circles`, `audio`, `files`, `polls`, `voice` → their matching permission off
-  - `stickers`, `gifs` → `can_send_other_messages` off only when both are fully restricted
-- `text`, Limits and individual `stickers`/`gifs` have no Telegram permission — enforced by Rejection only
+  - `stickers`, `gifs` → `can_send_other_messages` off only when neither allows more
+- `text` and individual `stickers`/`gifs` have no Telegram permission — enforced by Rejection only
+- Reaching a Limit re-syncs Telegram permissions right away; Rollover lifts it
 - Lifting a Restriction re-grants the permissions the bot took
 
 ## Persistence

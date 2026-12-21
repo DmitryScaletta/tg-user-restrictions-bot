@@ -24,23 +24,22 @@ impl Content {
     }
 }
 
+/// Kinds a message consumes one Usage of: `messages`, plus its media Kind when present.
+pub fn consumed_kinds(content: &Content) -> impl Iterator<Item = Kind> {
+    std::iter::once(Kind::Messages).chain(content.media)
+}
+
 /// Checks a new message against the Restrictions and consumes Usage if it passes.
 /// On rejection nothing is consumed.
 pub fn try_accept_new(state: &mut MemberState, content: &Content) -> bool {
     if !state.check_text(content.text_len) {
         return false;
     }
-    if !state.check_limit(Kind::Messages, 1) {
-        return false;
-    }
-    if let Some(kind) = content.media
-        && !state.check_limit(kind, 1)
-    {
+    if !consumed_kinds(content).all(|kind| state.check_limit(kind, 1)) {
         return false;
     }
 
-    state.add_usage(Kind::Messages, 1);
-    if let Some(kind) = content.media {
+    for kind in consumed_kinds(content) {
         state.add_usage(kind, 1);
     }
     true
