@@ -76,7 +76,7 @@
 ## Admin commands
 
 - Work only from Admins in a Group
-- Target: `@handle` (resolved via Handle; unknown → error Feedback, ask to reply instead) or reply to the Target's message (works for Members without handles)
+- Target: `@handle` (resolved via Handle; unknown → error Feedback, ask to reply instead), a mentioned user (`text_mention` entity), or reply to the Target's message (works for Members without handles)
 - Prefix `/restrict-`; value `off` or `disable` clears that Restriction, a positive number sets the Limit, no value = fully restricted
 - Feedback after every command: success or error, plus the Target's full Restriction list
 - All bot responses are silent (no notification) and never ping mentioned users

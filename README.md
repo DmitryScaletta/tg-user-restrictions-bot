@@ -41,6 +41,7 @@ Commands work from Admins in a Group and reply with the Target's full restrictio
 Target a Member by:
 
 - **`@username`** — if the bot has seen the member before
+- **mention** the member in the command — works for members without a username, when the mention is sent as an inline mention
 - **reply** to the member's message — works for members without a username (use this if the bot doesn't know the handle yet)
 
 Value for these commands: no value = fully restricted, positive number = max per day (`chars-limit` = max chars for `text`), `off`/`disable` = clear.

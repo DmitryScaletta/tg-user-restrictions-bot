@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use teloxide::prelude::*;
-use teloxide::types::{ChatId, MessageId, ReplyParameters, UpdateKind, UserId};
+use teloxide::types::{ChatId, MessageEntityKind, MessageId, ReplyParameters, UpdateKind, User, UserId};
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
@@ -154,9 +154,24 @@ async fn on_member_message(app: &App, msg: Message, is_edit: bool) {
     }
 }
 
+/// A `text_mention` entity in the command message: the mentioned user and its text span.
+fn text_mention(msg: &Message) -> Option<(User, usize, usize)> {
+    msg.entities()?.iter().find_map(|entity| match &entity.kind {
+        MessageEntityKind::TextMention { user } => {
+            Some((user.clone(), entity.offset, entity.length))
+        }
+        _ => None,
+    })
+}
+
 async fn on_command(app: &App, msg: &Message, text: &str) {
     let chat = msg.chat.id;
-    let parsed = match commands::parse(text) {
+    let mention = text_mention(msg);
+    let cleaned = match &mention {
+        Some((_, offset, length)) => commands::strip_utf16_span(text, *offset, *length),
+        None => text.to_string(),
+    };
+    let parsed = match commands::parse(&cleaned) {
         Ok(parsed) => parsed,
         Err(err) => {
             app.feedback(chat, msg.id, format!("Error: {err}")).await;
@@ -175,6 +190,8 @@ async fn on_command(app: &App, msg: &Message, text: &str) {
                 return;
             }
         }
+    } else if let Some((user, _, _)) = &mention {
+        (user.id, display_user(user))
     } else if let Some(reply) = msg.reply_to_message() {
         match reply.from.as_ref() {
             Some(user) => (user.id, display_user(user)),
@@ -184,7 +201,9 @@ async fn on_command(app: &App, msg: &Message, text: &str) {
             }
         }
     } else {
-        let message = "Specify a target: @username, or reply to the member's message.".to_string();
+        let message =
+            "Specify a target: @username, mention the member, or reply to the member's message."
+                .to_string();
         app.feedback(chat, msg.id, message).await;
         return;
     };

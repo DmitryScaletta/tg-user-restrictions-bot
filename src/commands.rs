@@ -34,6 +34,21 @@ pub struct Parsed {
     pub action: Action,
 }
 
+/// Removes the text span of a Telegram entity (positions are UTF-16 code units).
+pub fn strip_utf16_span(text: &str, offset: usize, length: usize) -> String {
+    let end = offset.saturating_add(length);
+    let mut position = 0usize;
+    let mut out = String::new();
+    for ch in text.chars() {
+        let next = position.saturating_add(ch.len_utf16());
+        if !(position >= offset && next <= end) {
+            out.push(ch);
+        }
+        position = next;
+    }
+    out
+}
+
 pub fn is_restrict_command(text: &str) -> bool {
     let Some(token) = text.split_whitespace().next() else {
         return false;
@@ -362,6 +377,22 @@ mod tests {
         assert!(text.contains("- photo: max 5 per day"));
         assert!(text.contains("- text: max 150 chars"));
         assert!(text.contains("- video: blocked"));
+    }
+
+    #[test]
+    fn strips_mention_span_before_parsing() {
+        let text = "/restrict-photo John Doe 5";
+        let cleaned = strip_utf16_span(text, 16, 8);
+        assert_eq!(cleaned, "/restrict-photo  5");
+        let Some(p) = parsed(&cleaned) else { return; };
+        assert_eq!(p.target, None);
+        assert!(matches!(ops(&p), [Op::Set(Kind::Photo, SetValue::Limit(5))]));
+
+        let batch = "/restrict John Doe\ntext 5";
+        let cleaned = strip_utf16_span(batch, 10, 8);
+        let Some(p) = parsed(&cleaned) else { return; };
+        assert_eq!(p.target, None);
+        assert!(matches!(ops(&p), [Op::Set(Kind::Text, SetValue::Limit(5))]));
     }
 
     #[test]
